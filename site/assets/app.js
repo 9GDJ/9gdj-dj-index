@@ -723,7 +723,7 @@
   // ── 登录态（本地标记；官方页完成登录后确认）──
   // 部署配置：window.API_BASE 由 index.html 注入（空=同源本地；线上走主站同域 /api）
   let API = window.API_BASE || '';
-  // ── 源站状态闸门：故障时只保试听，注册与下载自动收口 ──
+
   let SRC_PRIMARY = true;
   function applySourceMode() {
     document.body.classList.toggle('src-down', !SRC_PRIMARY);
@@ -1171,8 +1171,8 @@
       if (titleEl) titleEl.textContent = mode === 'register' ? '注册新账号' : '登录';
     }
     function open(mode) {
-      const want = mode || 'register';
-      switchTab(!SRC_PRIMARY && want === 'register' ? 'login' : want);
+      if (!SRC_PRIMARY && (!mode || mode === 'register')) { applySourceMode(); switchTab('login'); }
+      else switchTab(mode || 'register');
       overlay.classList.add('show');
     }
     function close() { overlay.classList.remove('show'); }
@@ -1282,7 +1282,7 @@
     }
   });
 
-  // 下载按钮：故障期直接拦截；未登录拦截 + 下载反馈
+  // 下载按钮：未登录拦截 + 下载反馈
   document.addEventListener('click', function(e) {
     const a = e.target.closest ? e.target.closest('a.act-download, a.track-download') : null;
     if (a) {

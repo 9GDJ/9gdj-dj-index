@@ -239,6 +239,9 @@ def parse_category_page(html):
         filename = ""
         if a_tag is not None:
             filename = (a_tag.get("title") or a_tag.get_text(strip=True) or "").strip()
+        # 分类页标题只给曲名，不带扩展名；补 .mp3 以与首页列表口径一致（清洗规则按扩展名判断有效性）
+        if filename and not re.search(r"\.(mp3|wav|flac|aac|m4a)$", filename, re.I):
+            filename = filename + ".mp3"
         size_mib = None
         for span in tr.find_all("span"):
             m = re.search(r"SIZE\s*([\d.]+)\s*MB", span.get_text(" ", strip=True), re.I)
@@ -540,6 +543,10 @@ def main():
             print(f"[warn] 首页列表不可用，跳过首页分页：{e}")
             home_ok = False
             total_pages, first_page_tracks = 0, []
+        # 只增不减：源站分页器偶尔只暴露少量页码（如 50），不能因此把历史总页数改小，
+        # 否则缺页统计会失真、补抓目标丢失
+        _prev_total = int(state.get("total_pages") or 0)
+        total_pages = max(total_pages, _prev_total)
         state["total_pages"] = total_pages
         save_state(state)
         # 第一页已经抓了，直接写入

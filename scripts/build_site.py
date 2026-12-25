@@ -2723,6 +2723,7 @@ def apply_js_patches(js):
     gate = """
   let SRC_PRIMARY = true;
   function applySourceMode() {
+    document.body.classList.toggle('src-down', !SRC_PRIMARY);
     let bar = document.getElementById('src-mode-bar');
     if (!SRC_PRIMARY) {
       if (!bar) {

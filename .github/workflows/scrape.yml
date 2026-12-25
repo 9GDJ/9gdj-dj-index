@@ -42,7 +42,14 @@ jobs:
         id: check
         # push 只做部署，不抓取（前端提交不需要跑抓取，避免抢占/打断定时数据任务）
         if: github.event_name != 'push'
-        run: echo "new_count=$(python scripts/scrape.py --check-new)" >> "$GITHUB_OUTPUT"
+        run: |
+          n=$(python scripts/scrape.py --check-new 2>/dev/null || echo -1)
+          if [ "$n" -lt 0 ] 2>/dev/null; then
+            echo "::warning::源站当前不可达（海外 runner 访问被拒），本轮跳过抓取，仅部署已有数据"
+            echo "new_count=0" >> "$GITHUB_OUTPUT"
+          else
+            echo "new_count=$n" >> "$GITHUB_OUTPUT"
+          fi
 
       # 源站可能临时不可用：抓取失败不阻断后续构建与部署，站点继续用已有数据提供试听
       - name: Scrape new tracks
@@ -77,7 +84,14 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -A
           git diff --cached --quiet || git commit -m "hourly update $(date +%F-%H) [skip ci]"
-          git push
+          # 期间可能有其他提交（前端/数据回填）推进远端，先 rebase 再推，失败重试
+          for i in 1 2 3; do
+            if git pull --rebase --autostash origin "${GITHUB_REF_NAME}" && git push origin "HEAD:${GITHUB_REF_NAME}"; then
+              exit 0
+            fi
+            sleep 8
+          done
+          exit 1
 
       - name: Configure Pages
         if: always() && (github.event_name == 'push' || steps.check.outcome == 'success')
