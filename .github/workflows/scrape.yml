@@ -42,28 +42,34 @@ jobs:
         id: check
         run: echo "new_count=$(python scripts/scrape.py --check-new)" >> "$GITHUB_OUTPUT"
 
+      # 源站可能临时不可用：抓取失败不阻断后续构建与部署，站点继续用已有数据提供试听
       - name: Scrape new tracks
+        id: scrape
         if: steps.check.outputs.new_count != '0'
+        continue-on-error: true
         run: python scripts/scrape.py
 
       - name: Classify (single/mashup, zh/en)
-        if: steps.check.outputs.new_count != '0'
+        if: steps.check.outputs.new_count != '0' && steps.scrape.outcome == 'success'
         run: python scripts/classify.py
 
       - name: Clean bad rows
-        if: steps.check.outputs.new_count != '0'
+        if: steps.check.outputs.new_count != '0' && steps.scrape.outcome == 'success'
         run: python scripts/clean_bad.py
 
+      # 无论是否有新增都重建：保证前端模板改动、以及抓取失败时的存量数据都能上线
       - name: Build site
-        if: steps.check.outputs.new_count != '0'
+        id: build
+        # 只要前置检查跑过就重建：抓取失败时数据文件不变，构建产物与线上一致，可安全部署
+        if: always() && steps.check.outcome == 'success'
         run: python scripts/build_site.py
 
       - name: Update README stats
-        if: steps.check.outputs.new_count != '0'
+        if: steps.build.outcome == 'success' && steps.check.outputs.new_count != '0' && steps.scrape.outcome == 'success'
         run: python scripts/update_readme.py
 
       - name: Commit and push updates
-        if: steps.check.outputs.new_count != '0'
+        if: steps.build.outcome == 'success' && steps.check.outputs.new_count != '0' && steps.scrape.outcome == 'success'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -72,17 +78,17 @@ jobs:
           git push
 
       - name: Configure Pages
-        if: steps.check.outputs.new_count != '0'
+        if: steps.build.outcome == 'success'
         uses: actions/configure-pages@v5
 
       - name: Upload Pages artifact
-        if: steps.check.outputs.new_count != '0'
+        if: steps.build.outcome == 'success'
         uses: actions/upload-pages-artifact@v3
         with:
           path: site
 
       - name: Deploy to GitHub Pages
-        if: steps.check.outputs.new_count != '0'
+        if: steps.build.outcome == 'success'
         id: deployment
         uses: actions/deploy-pages@v4
 
@@ -102,5 +108,6 @@ jobs:
                 - 失败时间：\`${d}\`
                 - 排查入口：[Actions 运行日志](https://github.com/${context.repo.owner}/${context.repo.repo}/actions)
 
-                若为源站临时不可用，可稍后手动触发 \`daily-scrape-update\` 工作流重试。`
+                若为源站临时不可用，站点会自动降级为原站试听（注册与下载暂停），可稍后手动触发 \`daily-scrape-update\` 工作流重试。
+              `
             });
