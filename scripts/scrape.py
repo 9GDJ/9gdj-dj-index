@@ -494,6 +494,8 @@ def main():
                         help="轻量检测模式：抓首页与各串烧分类首页对比已有 id，打印新增数量（不写文件）")
     parser.add_argument("--categories", choices=["new", "full", "none"], default="new",
                         help="串烧分类抓取模式：new=各分类最近 2 页（默认）；full=全量回填；none=不抓")
+    parser.add_argument("--repair-pages", type=int, default=0,
+                        help="补抓历史缺页：本轮额外抓 N 个『从未抓过』的首页页码（0=不补）")
     args = parser.parse_args()
 
     ensure_dirs()
@@ -602,6 +604,37 @@ def main():
                 print(f"  page {page}: 仍失败: {e}")
         state["failed_pages"] = still_failed
         save_state(state)
+
+    # 历史缺页补抓：早期运行曾因分批中断留下从未抓过的页码（这些页里的曲目已滚出首页，属永久丢失）
+    # 每轮补抓一个小批量，跑几天即可补齐，避免单次长时间占用 runner
+    if args.repair_pages and not args.pages and state.get("total_pages"):
+        total_p = int(state["total_pages"])
+        done = set(state["completed_pages"])
+        failed = set(state["failed_pages"])
+        missing = [p for p in range(1, total_p + 1) if p not in done and p not in failed]
+        print(f"\n历史缺页: 共 {len(missing)} 页未抓，本轮补抓 {min(args.repair_pages, len(missing))} 页")
+        batch = missing[: args.repair_pages]
+        if batch:
+            fixed = 0
+            bad = 0
+            with ThreadPoolExecutor(max_workers=args.max_workers) as executor:
+                futs = {executor.submit(fetch_page, session, p): p for p in batch}
+                for fut in as_completed(futs):
+                    page = futs[fut]
+                    try:
+                        tracks, _ = fut.result()
+                        if tracks:
+                            append_csv(tracks)
+                        state["completed_pages"].append(page)
+                        fixed += 1
+                        if fixed % 20 == 0:
+                            save_state(state)
+                    except Exception as e:
+                        state["failed_pages"].append(page)
+                        bad += 1
+                        print(f"  [repair page {page}] 失败: {e}")
+            save_state(state)
+            print(f"  补抓完成: 成功 {fixed} 页, 失败 {bad} 页")
 
     # 串烧分类：首页列表几乎不含串烧，必须单独抓
     if args.categories != "none":
