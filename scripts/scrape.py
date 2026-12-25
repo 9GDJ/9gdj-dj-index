@@ -255,23 +255,29 @@ def parse_category_page(html):
     return tracks
 
 
-def fetch_category_page(session, cid, page_num):
-    """抓取某分类某页，带重试。"""
+def fetch_category_page(session, cid, page_num, retries=None, timeout=None):
+    """抓取某分类某页，带重试。轻量检测可传 retries=1 + 更短 timeout，避免拖慢定时任务。"""
     url = category_url(cid, page_num)
+    retries = MAX_RETRIES if retries is None else retries
+    timeout = TIMEOUT if timeout is None else timeout
     last_exc = None
-    for attempt in range(1, MAX_RETRIES + 1):
+    for attempt in range(1, retries + 1):
         try:
-            time.sleep(random.uniform(DELAY_MIN, DELAY_MAX))
-            resp = session.get(url, headers=HEADERS, timeout=TIMEOUT, allow_redirects=False)
+            time.sleep(random.uniform(0.1, 0.3) if retries == 1 else random.uniform(DELAY_MIN, DELAY_MAX))
+            resp = session.get(url, headers=HEADERS, timeout=timeout, allow_redirects=False)
             if resp.status_code in (302, 429) or resp.status_code >= 500:
+                if attempt >= retries:
+                    raise RuntimeError(f"category {cid} page {page_num} status {resp.status_code}")
                 wait = 2 ** attempt + random.uniform(0, 1)
-                print(f"  [cat {cid} p{page_num}] {resp.status_code}, retry {attempt}/{MAX_RETRIES}, wait {wait:.1f}s")
+                print(f"  [cat {cid} p{page_num}] {resp.status_code}, retry {attempt}/{retries}, wait {wait:.1f}s")
                 time.sleep(wait)
                 continue
             resp.raise_for_status()
             return parse_category_page(resp.text)
         except requests.RequestException as e:
             last_exc = e
+            if attempt >= retries:
+                break
             time.sleep(2 ** attempt + random.uniform(0, 1))
     raise RuntimeError(f"category {cid} page {page_num} failed: {last_exc}")
 
@@ -463,7 +469,8 @@ def check_new(session):
     cat_ok = 0
     for cid in CATEGORY_IDS:
         try:
-            tracks = fetch_category_page(session, cid, 1)
+            # 轻量检测：单次尝试、8s 超时，宁可漏一次也不拖慢 30 分钟一跑的任务
+            tracks = fetch_category_page(session, cid, 1, retries=1, timeout=8)
             cat_ok += 1
             new_ids += [t["id"] for t in tracks if str(t["id"]) not in existing]
         except Exception as e:
