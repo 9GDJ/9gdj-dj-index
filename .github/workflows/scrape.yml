@@ -49,7 +49,7 @@ jobs:
         id: scrape
         if: github.event_name != 'push' && steps.check.outputs.new_count != '0'
         continue-on-error: true
-        run: python scripts/scrape.py
+        run: python scripts/scrape.py --repair-pages 60
 
       - name: Classify (single/mashup, zh/en)
         if: github.event_name != 'push' && steps.check.outputs.new_count != '0' && steps.scrape.outcome == 'success'
