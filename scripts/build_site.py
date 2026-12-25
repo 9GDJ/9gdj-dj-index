@@ -21,7 +21,7 @@ from datetime import datetime, timezone, timedelta
 
 # 北京时间（站点统计/30 天窗口/缓存版本均按 UTC+8 对齐；Actions runner 默认 UTC，须显式转换）
 BEIJING_TZ = timezone(timedelta(hours=8))
-BUILD_VER = "20261049"
+BUILD_VER = "20261050"
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
@@ -1527,7 +1527,7 @@ def generate_js(total_tracks, page_size, latest_ids):
       const actTd = el('td', {{class: 'col-actions'}});
       const dlUrl = buildDlUrl(t);
       const listenBtn = el('button', {{type: 'button', class: 'act-btn act-listen', text: '试听'}});
-      listenBtn.dataset.id = t.i;
+      listenBtn.dataset.id = trackPid(t);
       listenBtn.dataset.name = t.n;
       listenBtn.dataset.au = t.au || '';
       actTd.appendChild(listenBtn);
@@ -1839,7 +1839,7 @@ def generate_js(total_tracks, page_size, latest_ids):
 
     // 详情页：直接内嵌播放器（不显示播放按钮；进入即显示，点击 ▶ 播放）——位于 meta 上方
     if (typeof player !== 'undefined' && player) {{
-      player.show(t.i, t.n, t.au || '', wrap, false);
+      player.show(trackPid(t), t.n, t.au || '', wrap, false);
     }}
 
     const meta = el('div', {{class: 'detail-meta'}});
@@ -1994,12 +1994,18 @@ def generate_js(total_tracks, page_size, latest_ids):
     if (String(t.l) === '1') return 'Electronic / Remix';
     return 'Dance';
   }}
+  // 播放编号：早期首页抓取把列表显示编号当成了 id，与播放页编号不一致会让试听错播别的曲子
+  function trackPid(t) {{
+    const u = (t && t.u) || '';
+    const m = /\/play\/(\d+)\.html/.exec(u);
+    return (m ? m[1] : (t && t.i)) || '';
+  }}
   // 下载链接（带 ID3 元数据参数：曲名/艺术家/流派）
   function buildDlUrl(t) {{
     const name = String(t.n || 'Track').replace(/\\.(mp3|wav|flac|m4a|ogg)$/i, '');
     const artist = parseArtist(name);
     const genre = inferGenre(t);
-    return (window.API_BASE || '') + '/api/download/' + t.i + '?cid=' + getCid()
+    return (window.API_BASE || '') + '/api/download/' + trackPid(t) + '?cid=' + getCid()
       + '&n=' + encodeURIComponent(name)
       + '&a=' + encodeURIComponent(artist)
       + '&g=' + encodeURIComponent(genre);
