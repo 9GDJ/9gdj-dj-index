@@ -98,16 +98,26 @@ jobs:
         with:
           script: |
             const d = new Date().toISOString().slice(0, 16).replace('T', ' ');
+            const day = d.slice(0, 10);
+            // 同一天只发一条告警，避免源站抖动时刷屏（历史一次故障曾堆出 70 条）
+            const open = await github.paginate(github.rest.issues.listForRepo, {
+              owner: context.repo.owner, repo: context.repo.repo, state: 'open', per_page: 100
+            });
+            const dup = open.find(i => !i.pull_request && i.title.includes('告警') && i.title.includes(day));
+            if (dup) {
+              core.info(`今日已有告警 #${dup.number}，跳过新建`);
+              return;
+            }
             await github.rest.issues.create({
               owner: context.repo.owner,
               repo: context.repo.repo,
-              title: `⚠️ 每小时抓取/部署失败 ${d}`,
-              body: `每小时抓取/部署流程执行失败，请及时检查。
+              title: `⚠️ 抓取/部署失败告警 ${d}`,
+              body: `抓取/部署流程执行失败，请及时检查（同一天只发一条，恢复后由 source-health-watch 自动关闭）。
 
                 - 触发方式：\`${context.eventName}\`
                 - 失败时间：\`${d}\`
                 - 排查入口：[Actions 运行日志](https://github.com/${context.repo.owner}/${context.repo.repo}/actions)
 
-                若为源站临时不可用，站点会自动降级为原站试听（注册与下载暂停），可稍后手动触发 \`daily-scrape-update\` 工作流重试。
+                若为源站临时不可用，站点会自动降级为原站试听（登录/注册/下载暂停），可稍后手动触发 \`daily-scrape-update\` 重试。
               `
             });

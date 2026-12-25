@@ -1,0 +1,76 @@
+name: backfill-mashup
+
+# 一次性回填：串烧分类列表（源站首页分页几乎不含串烧，历史串烧只能从分类页补齐）
+# 手动触发；可重复执行（按 id 去重，已入库的不会重复写入）
+on:
+  workflow_dispatch:
+    inputs:
+      max_workers:
+        description: '并发数（源站限流时可降到 2）'
+        required: false
+        default: '3'
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      SOURCE_BASE_URL: ${{ secrets.SOURCE_BASE_URL }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install deps
+        run: pip install -r requirements.txt
+
+      - name: Backfill mashup categories
+        run: python scripts/scrape.py --categories full --max-workers ${{ github.event.inputs.max_workers || '3' }}
+
+      - name: Classify
+        run: python scripts/classify.py
+
+      - name: Clean bad rows
+        run: python scripts/clean_bad.py
+
+      - name: Build site
+        run: python scripts/build_site.py
+
+      - name: Update README stats
+        run: python scripts/update_readme.py
+
+      - name: Commit and push
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet || git commit -m "backfill mashup categories $(date +%F-%H) [skip ci]"
+          git push
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

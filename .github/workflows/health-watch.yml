@@ -1,0 +1,60 @@
+name: source-health-watch
+
+# 每 30 分钟检查一次源站状态：
+#  - 故障期：记录最后一次检测结果，不刷 issue
+#  - 恢复时：校验注册/下载闸门是否已自动放开，并把「抓取失败」类告警自动关闭
+on:
+  schedule:
+    - cron: '*/30 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Probe health
+        id: probe
+        run: |
+          set -o pipefail
+          BODY=$(curl -sS --max-time 20 "https://api.9gdj.com/api/health?refresh=1")
+          echo "$BODY" > health.json
+          MODE=$(python -c "import json;d=json.load(open('health.json'));print(d.get('mode'));print(d.get('signup'));print(d.get('download'))" | tr '\n' ' ')
+          echo "health: $MODE"
+          echo "$BODY"
+          echo "primary=$(python -c "import json;print(str(json.load(open('health.json')).get('primary')).lower())")" >> "$GITHUB_OUTPUT"
+          echo "signup=$(python -c "import json;print(str(json.load(open('health.json')).get('signup')).lower())")" >> "$GITHUB_OUTPUT"
+          echo "download=$(python -c "import json;print(str(json.load(open('health.json')).get('download')).lower())")" >> "$GITHUB_OUTPUT"
+
+      - name: Verify gates on recovery
+        if: steps.probe.outputs.primary == 'true'
+        run: |
+          if [ "${{ steps.probe.outputs.signup }}" != "true" ] || [ "${{ steps.probe.outputs.download }}" != "true" ]; then
+            echo "::error::源站已恢复，但注册/下载闸门未放开（signup=${{ steps.probe.outputs.signup }} download=${{ steps.probe.outputs.download }}）"
+            exit 1
+          fi
+          echo "源站已恢复，注册与下载闸门均已放开。"
+
+      - name: Close stale alerts after recovery
+        if: steps.probe.outputs.primary == 'true'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const issues = await github.paginate(github.rest.issues.listForRepo, {
+              owner: context.repo.owner, repo: context.repo.repo, state: 'open', per_page: 100
+            });
+            const stale = issues.filter(i => !i.pull_request && i.title.includes('告警'));
+            for (const i of stale) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner, repo: context.repo.repo, issue_number: i.number,
+                body: '源站已恢复：`/api/health` 返回 `primary=true`，注册与下载已自动放开，此告警自动关闭。'
+              });
+              await github.rest.issues.update({
+                owner: context.repo.owner, repo: context.repo.repo, issue_number: i.number, state: 'closed'
+              });
+            }
+            core.info(`已关闭 ${stale.length} 条告警`);
