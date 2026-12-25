@@ -21,7 +21,7 @@ from datetime import datetime, timezone, timedelta
 
 # 北京时间（站点统计/30 天窗口/缓存版本均按 UTC+8 对齐；Actions runner 默认 UTC，须显式转换）
 BEIJING_TZ = timezone(timedelta(hours=8))
-BUILD_VER = "20261051"
+BUILD_VER = "20261052"
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
@@ -2189,8 +2189,8 @@ def generate_js(total_tracks, page_size, latest_ids):
     let loadTimer = null;
     function playUrl() {{
       if (typeof SRC_KNOWN !== 'undefined' && !SRC_KNOWN && typeof ensureSourceMode === 'function') {{
-        ensureSourceMode().then(function() {{ playUrl(); }});
-        return;
+        // 不阻塞首播：先按当前模式放，探测完成后模式若翻转会自动重载校正
+        ensureSourceMode();
       }}
       // 每次加载前更新状态（首次点击播放时也适用）
       statusEl.textContent = '';
