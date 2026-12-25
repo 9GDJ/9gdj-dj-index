@@ -1,0 +1,49 @@
+name: cleanup-alerts
+
+# 手动清理历史告警 issue（源站长期不可用时告警会堆积）。
+# 只处理本人仓库里 github-actions 机器人创建的「⚠️」告警，其他 issue 不动。
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '仅统计不关闭（true/false）'
+        required: false
+        default: 'false'
+
+permissions:
+  issues: write
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Close alert issues
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const dry = '${{ github.event.inputs.dry_run }}' === 'true';
+            const issues = await github.paginate(github.rest.issues.listForRepo, {
+              owner: context.repo.owner, repo: context.repo.repo, state: 'open', per_page: 100
+            });
+            const alerts = issues.filter(i => !i.pull_request
+              && i.user && i.user.login === 'github-actions[bot]'
+              && i.title.trim().startsWith('⚠️'));
+            core.info(`找到告警 ${alerts.length} 条（共 open ${issues.length} 条）`);
+            if (dry) return;
+            let n = 0;
+            for (const i of alerts) {
+              try {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner, repo: context.repo.repo, issue_number: i.number,
+                  body: '历史告警集中清理：站点已在源站故障期间自动降级（试听正常、登录/注册/下载暂停），后续同类故障按天只发一条，恢复后自动关闭。'
+                });
+                await github.rest.issues.update({
+                  owner: context.repo.owner, repo: context.repo.repo, issue_number: i.number, state: 'closed'
+                });
+                n++;
+              } catch (e) {
+                core.warning(`#${i.number} 关闭失败: ${e.message}`);
+              }
+            }
+            core.info(`已关闭 ${n} 条告警`);
