@@ -723,6 +723,51 @@
   // ── 登录态（本地标记；官方页完成登录后确认）──
   // 部署配置：window.API_BASE 由 index.html 注入（空=同源本地；线上走主站同域 /api）
   let API = window.API_BASE || '';
+  // ── 源站状态闸门：故障时只保试听，注册与下载自动收口 ──
+  let SRC_PRIMARY = true;
+  function applySourceMode() {
+    document.body.classList.toggle('src-down', !SRC_PRIMARY);
+    let bar = document.getElementById('src-mode-bar');
+    if (!SRC_PRIMARY) {
+      if (!bar) {
+        bar = document.createElement('div');
+        bar.id = 'src-mode-bar';
+        bar.setAttribute('role', 'status');
+        bar.textContent = '源站维护中：试听正常，注册与下载暂停';
+        bar.style.cssText = 'position:sticky;top:0;z-index:99;padding:10px 16px;background:#7a2f12;color:#fff;font-size:13px;text-align:center;letter-spacing:.2px;';
+        document.body.insertBefore(bar, document.body.firstChild);
+      }
+    } else if (bar) {
+      bar.remove();
+    }
+    const regTab = document.querySelector('.auth-tab[data-tab="register"]');
+    if (regTab) regTab.style.display = SRC_PRIMARY ? '' : 'none';
+    const note = document.getElementById('auth-src-note');
+    if (!SRC_PRIMARY) {
+      if (!note) {
+        const host = document.getElementById('auth-form-login');
+        if (host && host.parentNode) {
+          const n = document.createElement('p');
+          n.id = 'auth-src-note';
+          n.textContent = '源站维护中，注册暂停；试听不受影响。';
+          n.style.cssText = 'margin:10px 0 0;font-size:12px;color:#b45309;text-align:center;';
+          host.parentNode.insertBefore(n, host.nextSibling);
+        }
+      }
+    } else if (note) {
+      note.remove();
+    }
+  }
+  async function refreshSourceMode() {
+    try {
+      const r = await fetch(API + '/api/health', {cache: 'no-store'});
+      const d = await r.json();
+      if (d && typeof d.primary === 'boolean') {
+        SRC_PRIMARY = d.primary;
+        applySourceMode();
+      }
+    } catch (e) {}
+  }
   function getCid() {
     let c = localStorage.getItem('panda_cid');
     if (!c) {
@@ -1117,7 +1162,8 @@
       if (titleEl) titleEl.textContent = mode === 'register' ? '注册新账号' : '登录';
     }
     function open(mode) {
-      switchTab(mode || 'register');
+      const want = mode || 'register';
+      switchTab(!SRC_PRIMARY && want === 'register' ? 'login' : want);
       overlay.classList.add('show');
     }
     function close() { overlay.classList.remove('show'); }
@@ -1227,11 +1273,14 @@
     }
   });
 
-  // 下载按钮：未登录拦截 + 下载反馈
+  // 下载按钮：故障期直接拦截；未登录拦截 + 下载反馈
   document.addEventListener('click', function(e) {
     const a = e.target.closest ? e.target.closest('a.act-download, a.track-download') : null;
     if (a) {
-      if (!isAuthed()) {
+      if (!SRC_PRIMARY) {
+        e.preventDefault();
+        toast('源站维护中，下载暂停；试听不受影响。');
+      } else if (!isAuthed()) {
         e.preventDefault();
         if (auth) auth.open('login');
         toast('登录后可下载曲目。');
@@ -1245,6 +1294,8 @@
   window.addEventListener('DOMContentLoaded', async () => {
     // API 已同域化：统一走主站 9gdj.com/api（CF Worker 路由代理）
     if (window.resolveApi) { await window.resolveApi(); API = window.API_BASE; }
+    refreshSourceMode();
+    setInterval(refreshSourceMode, 60000);
     setupSearch();
     refreshAuthUI();
     // 校验后台会话（服务重启后自动登出）
