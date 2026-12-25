@@ -15,7 +15,7 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false   # 数据抓取跑一次要十几分钟，别让新的 push 把它打断
 
 jobs:
   scrape-and-deploy:
@@ -40,28 +40,30 @@ jobs:
 
       - name: Check new tracks (lightweight)
         id: check
+        # push 只做部署，不抓取（前端提交不需要跑抓取，避免抢占/打断定时数据任务）
+        if: github.event_name != 'push'
         run: echo "new_count=$(python scripts/scrape.py --check-new)" >> "$GITHUB_OUTPUT"
 
       # 源站可能临时不可用：抓取失败不阻断后续构建与部署，站点继续用已有数据提供试听
       - name: Scrape new tracks
         id: scrape
-        if: steps.check.outputs.new_count != '0'
+        if: github.event_name != 'push' && steps.check.outputs.new_count != '0'
         continue-on-error: true
         run: python scripts/scrape.py
 
       - name: Classify (single/mashup, zh/en)
-        if: steps.check.outputs.new_count != '0' && steps.scrape.outcome == 'success'
+        if: github.event_name != 'push' && steps.check.outputs.new_count != '0' && steps.scrape.outcome == 'success'
         run: python scripts/classify.py
 
       - name: Clean bad rows
-        if: steps.check.outputs.new_count != '0' && steps.scrape.outcome == 'success'
+        if: github.event_name != 'push' && steps.check.outputs.new_count != '0' && steps.scrape.outcome == 'success'
         run: python scripts/clean_bad.py
 
       # 说明：data/classified.json 等中间数据被 .gitignore 排除，只有本 job 内先抓取才能重建。
       # 因此「零新增 / 抓取失败」时不再重建，直接部署仓库里已构建好的 site/（含已提交的数据与前端）。
       - name: Build site
         id: build
-        if: steps.check.outputs.new_count != '0' && steps.scrape.outcome == 'success'
+        if: github.event_name != 'push' && steps.check.outputs.new_count != '0' && steps.scrape.outcome == 'success'
         run: python scripts/build_site.py
 
       - name: Update README stats
@@ -78,17 +80,17 @@ jobs:
           git push
 
       - name: Configure Pages
-        if: always() && steps.check.outcome == 'success'
+        if: always() && (github.event_name == 'push' || steps.check.outcome == 'success')
         uses: actions/configure-pages@v5
 
       - name: Upload Pages artifact
-        if: always() && steps.check.outcome == 'success'
+        if: always() && (github.event_name == 'push' || steps.check.outcome == 'success')
         uses: actions/upload-pages-artifact@v3
         with:
           path: site
 
       - name: Deploy to GitHub Pages
-        if: always() && steps.check.outcome == 'success'
+        if: always() && (github.event_name == 'push' || steps.check.outcome == 'success')
         id: deployment
         uses: actions/deploy-pages@v4
 
