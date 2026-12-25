@@ -248,12 +248,17 @@ def parse_category_page(html):
             if m:
                 size_mib = float(m.group(1))
                 break
+        # 源站每一行都有上传日期（如 2026/12/19）；优先用它，否则整批串烧都会显示同一个抓取时刻
+        pub_date = None
+        mdate = re.search(r"(20\d{2})[/-](\d{1,2})[/-](\d{1,2})", tr.get_text(" ", strip=True))
+        if mdate:
+            pub_date = "%s-%02d-%02d" % (mdate.group(1), int(mdate.group(2)), int(mdate.group(3)))
         tracks.append({
             "id": track_id,
             "source_url": f"{BASE_URL}/play/{track_id}.html",
             "filename": filename,
             "size_mib": size_mib,
-            "time": now_text,
+            "time": pub_date or now_text,
         })
     return tracks
 
@@ -379,18 +384,32 @@ def append_csv(tracks):
 
 
 def deduplicate_csv():
-    """按 id 去重 CSV，保持首次出现顺序。"""
+    """按 id 去重 CSV，保持首次出现顺序。
+    同一 id 出现多次时，优先保留「时间更完整/更真实」的一条：
+    源站上传日期（YYYY-MM-DD，10 位）优先于抓取时刻（YYYY-MM-DD HH:MM，16 位），
+    避免历史回填的行把真实上传日期覆盖成同一天的抓取时间。
+    """
     if not os.path.exists(CSV_PATH):
         return 0
-    seen = set()
-    rows = []
+    order = []
+    best = {}
     with open(CSV_PATH, "r", encoding="utf-8-sig", newline="") as f:
         reader = csv.DictReader(f)
         for row in reader:
             rid = row.get("id", "")
-            if rid and rid not in seen:
-                seen.add(rid)
-                rows.append(row)
+            if not rid:
+                continue
+            if rid not in best:
+                order.append(rid)
+                best[rid] = row
+                continue
+            cur = best[rid]
+            cur_t = str(cur.get("time") or "")
+            new_t = str(row.get("time") or "")
+            # 10 位=源站上传日期，16 位=抓取时刻；同长度保留先出现的
+            if len(new_t) == 10 and len(cur_t) != 10:
+                best[rid] = row
+    rows = [best[rid] for rid in order]
     with open(CSV_PATH, "w", encoding="utf-8-sig", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=CSV_FIELDS)
         writer.writeheader()

@@ -1191,7 +1191,7 @@ footer {
   /* 大小 + 时间：同行动态展示 */
   .track-table .col-size, .track-table .col-time { display: inline-block !important; font-size: 0.72rem !important; color: var(--text-dim); margin-right: 12px; }
   .track-table .col-size::before { content: "大小 "; color: var(--text-faint); }
-  .track-table .col-time::before { content: "入库 "; color: var(--text-faint); }
+  .track-table .col-time::before { content: "时间 "; color: var(--text-faint); }
   /* 标签 */
   .track-table .col-tags { display: block !important; margin-top: 6px; }
   /* 操作：全宽双按钮 */
@@ -1845,7 +1845,7 @@ def generate_js(total_tracks, page_size, latest_ids):
     const meta = el('div', {{class: 'detail-meta'}});
     const fmtName = FORMAT_NAMES[t.f === 1 ? 1 : 0];
     const langName = LANG_NAMES[t.l === 0 ? 0 : 1];
-    [['编号', String(t.i)], ['大小', t.s != null ? t.s + ' MiB' : '-'], ['入库时间', t.t || '-'], ['格式', fmtName], ['语言', langName]].forEach(([k, v]) => {{
+    [['编号', String(t.i)], ['大小', t.s != null ? t.s + ' MiB' : '-'], ['时间', t.t || '-'], ['格式', fmtName], ['语言', langName]].forEach(([k, v]) => {{
       const cell = el('div', {{class: 'm'}});
       cell.appendChild(el('div', {{class: 'k', text: k}}));
       cell.appendChild(el('div', {{class: 'v', text: v}}));

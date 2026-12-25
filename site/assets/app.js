@@ -597,7 +597,7 @@
     const meta = el('div', {class: 'detail-meta'});
     const fmtName = FORMAT_NAMES[t.f === 1 ? 1 : 0];
     const langName = LANG_NAMES[t.l === 0 ? 0 : 1];
-    [['编号', String(t.i)], ['大小', t.s != null ? t.s + ' MiB' : '-'], ['入库时间', t.t || '-'], ['格式', fmtName], ['语言', langName]].forEach(([k, v]) => {
+    [['编号', String(t.i)], ['大小', t.s != null ? t.s + ' MiB' : '-'], ['时间', t.t || '-'], ['格式', fmtName], ['语言', langName]].forEach(([k, v]) => {
       const cell = el('div', {class: 'm'});
       cell.appendChild(el('div', {class: 'k', text: k}));
       cell.appendChild(el('div', {class: 'v', text: v}));

@@ -1118,7 +1118,7 @@ footer {
   /* 大小 + 时间：同行动态展示 */
   .track-table .col-size, .track-table .col-time { display: inline-block !important; font-size: 0.72rem !important; color: var(--text-dim); margin-right: 12px; }
   .track-table .col-size::before { content: "大小 "; color: var(--text-faint); }
-  .track-table .col-time::before { content: "入库 "; color: var(--text-faint); }
+  .track-table .col-time::before { content: "时间 "; color: var(--text-faint); }
   /* 标签 */
   .track-table .col-tags { display: block !important; margin-top: 6px; }
   /* 操作：全宽双按钮 */
