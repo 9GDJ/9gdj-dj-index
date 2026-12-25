@@ -1035,8 +1035,8 @@
     let loadTimer = null;
     function playUrl() {
       if (typeof SRC_KNOWN !== 'undefined' && !SRC_KNOWN && typeof ensureSourceMode === 'function') {
-        ensureSourceMode().then(function() { playUrl(); });
-        return;
+        // 不阻塞首播：先按当前模式放，探测完成后模式若翻转会自动重载校正
+        ensureSourceMode();
       }
       // 每次加载前更新状态（首次点击播放时也适用）
       statusEl.textContent = '';
