@@ -57,19 +57,19 @@ jobs:
         if: steps.check.outputs.new_count != '0' && steps.scrape.outcome == 'success'
         run: python scripts/clean_bad.py
 
-      # 无论是否有新增都重建：保证前端模板改动、以及抓取失败时的存量数据都能上线
+      # 说明：data/classified.json 等中间数据被 .gitignore 排除，只有本 job 内先抓取才能重建。
+      # 因此「零新增 / 抓取失败」时不再重建，直接部署仓库里已构建好的 site/（含已提交的数据与前端）。
       - name: Build site
         id: build
-        # 只要前置检查跑过就重建：抓取失败时数据文件不变，构建产物与线上一致，可安全部署
-        if: always() && steps.check.outcome == 'success'
+        if: steps.check.outputs.new_count != '0' && steps.scrape.outcome == 'success'
         run: python scripts/build_site.py
 
       - name: Update README stats
-        if: steps.build.outcome == 'success' && steps.check.outputs.new_count != '0' && steps.scrape.outcome == 'success'
+        if: steps.build.outcome == 'success'
         run: python scripts/update_readme.py
 
       - name: Commit and push updates
-        if: steps.build.outcome == 'success' && steps.check.outputs.new_count != '0' && steps.scrape.outcome == 'success'
+        if: steps.build.outcome == 'success'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -78,17 +78,17 @@ jobs:
           git push
 
       - name: Configure Pages
-        if: steps.build.outcome == 'success'
+        if: always() && steps.check.outcome == 'success'
         uses: actions/configure-pages@v5
 
       - name: Upload Pages artifact
-        if: steps.build.outcome == 'success'
+        if: always() && steps.check.outcome == 'success'
         uses: actions/upload-pages-artifact@v3
         with:
           path: site
 
       - name: Deploy to GitHub Pages
-        if: steps.build.outcome == 'success'
+        if: always() && steps.check.outcome == 'success'
         id: deployment
         uses: actions/deploy-pages@v4
 
