@@ -279,7 +279,8 @@
       const actTd = el('td', {class: 'col-actions'});
       const dlUrl = buildDlUrl(t);
       const listenBtn = el('button', {type: 'button', class: 'act-btn act-listen', text: '试听'});
-      listenBtn.dataset.id = trackPid(t);
+      listenBtn.dataset.id = t.i;
+      listenBtn.dataset.pid = pidOf(t);
       listenBtn.dataset.name = t.n;
       listenBtn.dataset.au = t.au || '';
       actTd.appendChild(listenBtn);
@@ -591,7 +592,7 @@
 
     // 详情页：直接内嵌播放器（不显示播放按钮；进入即显示，点击 ▶ 播放）——位于 meta 上方
     if (typeof player !== 'undefined' && player) {
-      player.show(trackPid(t), t.n, t.au || '', wrap, false);
+      player.show(trackPid(t), t.n, t.au || '', wrap, false, {i: t.i, p: pidOf(t)});
     }
 
     const meta = el('div', {class: 'detail-meta'});
@@ -725,7 +726,13 @@
   let API = window.API_BASE || '';
 
   let SRC_PRIMARY = true;
+  let SRC_KNOWN = false;
+  let SRC_LAST = null;
   function applySourceMode() {
+    if (SRC_LAST !== null && SRC_LAST !== SRC_PRIMARY) {
+      try { if (typeof player !== 'undefined' && player && player.reload) player.reload(); } catch (e) {}
+    }
+    SRC_LAST = SRC_PRIMARY;
     document.body.classList.toggle('src-down', !SRC_PRIMARY);
     let bar = document.getElementById('src-mode-bar');
     if (!SRC_PRIMARY) {
@@ -760,13 +767,27 @@
   }
   async function refreshSourceMode() {
     try {
-      const r = await fetch(API + '/api/health', {cache: 'no-store'});
+      const ac = new AbortController();
+      const to = setTimeout(function () { ac.abort(); }, 2500);
+      const r = await fetch(API + '/api/health', {cache: 'no-store', signal: ac.signal});
+      clearTimeout(to);
       const d = await r.json();
       if (d && typeof d.primary === 'boolean') {
         SRC_PRIMARY = d.primary;
+        SRC_KNOWN = true;
         applySourceMode();
       }
-    } catch (e) {}
+    } catch (e) {
+      SRC_KNOWN = true;
+    }
+  }
+  async function ensureSourceMode() {
+    if (SRC_KNOWN) return;
+    await Promise.race([
+      refreshSourceMode(),
+      new Promise(function (res) { setTimeout(res, 2800); })
+    ]);
+    SRC_KNOWN = true;
   }
   // PWA：新版 Service Worker 接管后自动刷新一次，避免长期停留在缓存旧版
   if ('serviceWorker' in navigator) {
@@ -800,18 +821,22 @@
     if (String(t.l) === '1') return 'Electronic / Remix';
     return 'Dance';
   }
-  // 播放编号：早期首页抓取把列表显示编号当成了 id，与播放页编号不一致会让试听错播别的曲子
-  function trackPid(t) {
+  // 源站播放页真实编号：首页列表里的显示编号与播放页编号可能不一致，故障切源必须用真实编号
+  function pidOf(t) {
     const u = (t && t.u) || '';
     const m = /\/play\/(\d+)\.html/.exec(u);
     return (m ? m[1] : (t && t.i)) || '';
+  }
+  // 试听编号：源站正常 → 站内编号；源站故障 → 源站真实编号（自动切换）
+  function trackPid(t) {
+    return (typeof SRC_PRIMARY === 'undefined' || SRC_PRIMARY) ? ((t && t.i) || '') : pidOf(t);
   }
   // 下载链接（带 ID3 元数据参数：曲名/艺术家/流派）
   function buildDlUrl(t) {
     const name = String(t.n || 'Track').replace(/\.(mp3|wav|flac|m4a|ogg)$/i, '');
     const artist = parseArtist(name);
     const genre = inferGenre(t);
-    return (window.API_BASE || '') + '/api/download/' + trackPid(t) + '?cid=' + getCid()
+    return (window.API_BASE || '') + '/api/download/' + t.i + '?cid=' + getCid()
       + '&n=' + encodeURIComponent(name)
       + '&a=' + encodeURIComponent(artist)
       + '&g=' + encodeURIComponent(genre);
@@ -953,6 +978,8 @@
     audio.controls = false;
 
     let trackId = null;
+    let curI = null;
+    let curP = null;
     let animId = null;
     let failed = false;
     let useDirect = false;
@@ -1007,10 +1034,16 @@
 
     let loadTimer = null;
     function playUrl() {
+      if (typeof SRC_KNOWN !== 'undefined' && !SRC_KNOWN && typeof ensureSourceMode === 'function') {
+        ensureSourceMode().then(function() { playUrl(); });
+        return;
+      }
       // 每次加载前更新状态（首次点击播放时也适用）
       statusEl.textContent = '';
       statusEl.appendChild(document.createTextNode(useDirect ? '正在连接音频源…（来源站直连，无需登录）' : '正在连接音频源…（站内代理）'));
-      const url = useDirect ? au : currentApi() + '/api/audio/' + trackId + '?cid=' + getCid();
+      const useId = (typeof SRC_PRIMARY === 'undefined' || SRC_PRIMARY)
+        ? (curI || trackId) : (curP || curI || trackId);
+      const url = useDirect ? au : currentApi() + '/api/audio/' + useId + '?cid=' + getCid();
       audio.src = url;
       audio.load();
       if (loadTimer) clearTimeout(loadTimer);
@@ -1026,8 +1059,10 @@
     }
 
     let inlineAnchor = null;
-    function show(id, name, au, anchor, autoplay) {
+    function show(id, name, au, anchor, autoplay, ids) {
       trackId = id;
+      curI = (ids && ids.i) || null;
+      curP = (ids && ids.p) || null;
       failed = false;
       useDirect = !!(au && au.indexOf('http') === 0);
       apiIdx = 0;
@@ -1159,7 +1194,19 @@
       const rect = canvas.getBoundingClientRect();
       audio.currentTime = ((e.clientX - rect.left) / rect.width) * audio.duration;
     });
-    return {show: show, hide: hide};
+    function reload() {
+      if (!trackId) return;
+      const at = audio.currentTime || 0;
+      const playing = !audio.paused;
+      const once = function() {
+        audio.removeEventListener('loadedmetadata', once);
+        try { if (at > 0) audio.currentTime = at; } catch (e) {}
+        if (playing) { const p2 = audio.play(); if (p2 && p2.catch) p2.catch(function() {}); }
+      };
+      audio.addEventListener('loadedmetadata', once);
+      playUrl();
+    }
+    return {show: show, hide: hide, reload: reload};
   })();
 
   // ── 注册/登录模态框（白牌） ──
@@ -1284,7 +1331,12 @@
       document.querySelectorAll('.track-table tr.playing').forEach(function (r) { r.classList.remove('playing'); });
       const tr = btn.closest ? btn.closest('tr') : null;
       if (tr) tr.classList.add('playing');
-      player.show(btn.dataset.id, btn.dataset.name, btn.dataset.au);
+      ensureSourceMode().then(function() {
+        const useId = (typeof SRC_PRIMARY === 'undefined' || SRC_PRIMARY)
+          ? btn.dataset.id : (btn.dataset.pid || btn.dataset.id);
+        player.show(useId, btn.dataset.name, btn.dataset.au, null, true,
+          {i: btn.dataset.id, p: btn.dataset.pid});
+      });
     }
   });
 
