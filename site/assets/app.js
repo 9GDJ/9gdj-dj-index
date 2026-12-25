@@ -733,7 +733,7 @@
         bar = document.createElement('div');
         bar.id = 'src-mode-bar';
         bar.setAttribute('role', 'status');
-        bar.textContent = '源站维护中：试听正常，注册与下载暂停';
+        bar.textContent = '源站维护中：试听正常，登录注册与下载暂停';
         bar.style.cssText = 'position:sticky;top:0;z-index:99;padding:10px 16px;background:#7a2f12;color:#fff;font-size:13px;text-align:center;letter-spacing:.2px;';
         document.body.insertBefore(bar, document.body.firstChild);
       }
@@ -749,7 +749,7 @@
         if (host && host.parentNode) {
           const n = document.createElement('p');
           n.id = 'auth-src-note';
-          n.textContent = '源站维护中，注册暂停；试听不受影响。';
+          n.textContent = '源站维护中，登录与注册暂停；试听不受影响。';
           n.style.cssText = 'margin:10px 0 0;font-size:12px;color:#b45309;text-align:center;';
           host.parentNode.insertBefore(n, host.nextSibling);
         }
@@ -767,6 +767,15 @@
         applySourceMode();
       }
     } catch (e) {}
+  }
+  // PWA：新版 Service Worker 接管后自动刷新一次，避免长期停留在缓存旧版
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('controllerchange', function() {
+      if (sessionStorage.getItem('sw_reloaded') === '1') return;
+      sessionStorage.setItem('sw_reloaded', '1');
+      location.reload();
+    });
+    setTimeout(function() { sessionStorage.removeItem('sw_reloaded'); }, 8000);
   }
   function getCid() {
     let c = localStorage.getItem('panda_cid');
