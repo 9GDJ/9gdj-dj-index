@@ -21,7 +21,7 @@ from datetime import datetime, timezone, timedelta
 
 # 北京时间（站点统计/30 天窗口/缓存版本均按 UTC+8 对齐；Actions runner 默认 UTC，须显式转换）
 BEIJING_TZ = timezone(timedelta(hours=8))
-BUILD_VER = "20261047"
+BUILD_VER = "20261048"
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
@@ -2718,6 +2718,79 @@ def apply_js_patches(js):
           "  // 页头注册/登录入口")
     if js.count(a6) == 1:
         js = js.replace(a6, n6)
+
+    # 7) 源站状态闸门：源站故障时只保试听，注册与下载自动收口，恢复后自动还原
+    gate = """
+  let SRC_PRIMARY = true;
+  function applySourceMode() {
+    let bar = document.getElementById('src-mode-bar');
+    if (!SRC_PRIMARY) {
+      if (!bar) {
+        bar = document.createElement('div');
+        bar.id = 'src-mode-bar';
+        bar.setAttribute('role', 'status');
+        bar.textContent = '源站维护中：试听正常，注册与下载暂停';
+        bar.style.cssText = 'position:sticky;top:0;z-index:99;padding:10px 16px;background:#7a2f12;color:#fff;font-size:13px;text-align:center;letter-spacing:.2px;';
+        document.body.insertBefore(bar, document.body.firstChild);
+      }
+    } else if (bar) {
+      bar.remove();
+    }
+    const regTab = document.querySelector('.auth-tab[data-tab="register"]');
+    if (regTab) regTab.style.display = SRC_PRIMARY ? '' : 'none';
+    const note = document.getElementById('auth-src-note');
+    if (!SRC_PRIMARY) {
+      if (!note) {
+        const host = document.getElementById('auth-form-login');
+        if (host && host.parentNode) {
+          const n = document.createElement('p');
+          n.id = 'auth-src-note';
+          n.textContent = '源站维护中，注册暂停；试听不受影响。';
+          n.style.cssText = 'margin:10px 0 0;font-size:12px;color:#b45309;text-align:center;';
+          host.parentNode.insertBefore(n, host.nextSibling);
+        }
+      }
+    } else if (note) {
+      note.remove();
+    }
+  }
+  async function refreshSourceMode() {
+    try {
+      const r = await fetch(API + '/api/health', {cache: 'no-store'});
+      const d = await r.json();
+      if (d && typeof d.primary === 'boolean') {
+        SRC_PRIMARY = d.primary;
+        applySourceMode();
+      }
+    } catch (e) {}
+  }"""
+    a7 = "  let API = window.API_BASE || '';"
+    if js.count(a7) == 1:
+        js = js.replace(a7, a7 + "\n" + gate)
+    # 8) 故障期注册入口收口到登录
+    a8 = "      switchTab(mode || 'register');"
+    n8 = ("      if (!SRC_PRIMARY && (!mode || mode === 'register')) { applySourceMode(); switchTab('login'); }\n"
+          "      else switchTab(mode || 'register');")
+    if js.count(a8) == 1:
+        js = js.replace(a8, n8)
+    # 9) 下载按钮：故障期直接拦截（优先于登录判断）
+    a9 = ("    if (a) {\n"
+          "      if (!isAuthed()) {\n"
+          "        e.preventDefault();\n"
+          "        if (auth) auth.open('login');")
+    n9 = ("    if (a) {\n"
+          "      if (!SRC_PRIMARY) {\n"
+          "        e.preventDefault();\n"
+          "        toast('源站维护中，下载暂停；试听不受影响。');\n"
+          "      } else if (!isAuthed()) {\n"
+          "        e.preventDefault();\n"
+          "        if (auth) auth.open('login');")
+    if js.count(a9) == 1:
+        js = js.replace(a9, n9)
+    # 10) 初始化时拉取源站状态并轮询
+    a10 = "    if (window.resolveApi) { await window.resolveApi(); API = window.API_BASE; }"
+    if js.count(a10) == 1:
+        js = js.replace(a10, a10 + "\n    refreshSourceMode();\n    setInterval(refreshSourceMode, 60000);")
     return js
 
 
