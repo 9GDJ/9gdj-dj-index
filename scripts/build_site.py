@@ -21,7 +21,7 @@ from datetime import datetime, timezone, timedelta
 
 # 北京时间（站点统计/30 天窗口/缓存版本均按 UTC+8 对齐；Actions runner 默认 UTC，须显式转换）
 BEIJING_TZ = timezone(timedelta(hours=8))
-BUILD_VER = "20261048"
+BUILD_VER = "20261049"
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
@@ -2729,7 +2729,7 @@ def apply_js_patches(js):
         bar = document.createElement('div');
         bar.id = 'src-mode-bar';
         bar.setAttribute('role', 'status');
-        bar.textContent = '源站维护中：试听正常，注册与下载暂停';
+        bar.textContent = '源站维护中：试听正常，登录注册与下载暂停';
         bar.style.cssText = 'position:sticky;top:0;z-index:99;padding:10px 16px;background:#7a2f12;color:#fff;font-size:13px;text-align:center;letter-spacing:.2px;';
         document.body.insertBefore(bar, document.body.firstChild);
       }
@@ -2745,7 +2745,7 @@ def apply_js_patches(js):
         if (host && host.parentNode) {
           const n = document.createElement('p');
           n.id = 'auth-src-note';
-          n.textContent = '源站维护中，注册暂停；试听不受影响。';
+          n.textContent = '源站维护中，登录与注册暂停；试听不受影响。';
           n.style.cssText = 'margin:10px 0 0;font-size:12px;color:#b45309;text-align:center;';
           host.parentNode.insertBefore(n, host.nextSibling);
         }
@@ -2763,6 +2763,15 @@ def apply_js_patches(js):
         applySourceMode();
       }
     } catch (e) {}
+  }
+  // PWA：新版 Service Worker 接管后自动刷新一次，避免长期停留在缓存旧版
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.addEventListener('controllerchange', function() {
+      if (sessionStorage.getItem('sw_reloaded') === '1') return;
+      sessionStorage.setItem('sw_reloaded', '1');
+      location.reload();
+    });
+    setTimeout(function() { sessionStorage.removeItem('sw_reloaded'); }, 8000);
   }"""
     a7 = "  let API = window.API_BASE || '';"
     if js.count(a7) == 1:

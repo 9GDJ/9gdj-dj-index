@@ -72,6 +72,12 @@ STATE_PATH = os.path.join(DATA_DIR, "scrape_state.json")
 
 CSV_FIELDS = ["id", "source_url", "filename", "size_mib", "time"]
 
+# 源站独立的串烧分类列表（首页分页几乎不含串烧，必须单独抓）
+# 顺序按导航出现顺序；同一首可能出现在多个分类，最终按 id 去重
+CATEGORY_IDS = [1, 13, 14, 96, 12, 2, 97, 15, 3, 16, 17, 98]
+CATEGORY_MAX_PAGES = 400          # 单分类翻页上限（防御性，正常 30~80 页）
+CATEGORY_NEW_PAGES = 2            # 每轮增量：各分类只翻最近 2 页
+
 
 # ── 工具函数 ──────────────────────────────────────────
 def ensure_dirs():
@@ -209,6 +215,122 @@ def fetch_page(session, page_num):
     raise RuntimeError(f"page {page_num} failed after {MAX_RETRIES} retries: {last_exc}")
 
 
+def category_url(cid, page):
+    return f"{BASE_URL}/djlist/{cid}_{page}.html"
+
+
+def parse_category_page(html):
+    """解析串烧分类列表页：表格 class=list_musiclist，行内含 checkbox 编号、标题、SIZE xx MB。"""
+    soup = BeautifulSoup(html, "lxml")
+    table = soup.find("table", class_="list_musiclist")
+    tracks = []
+    if table is None:
+        return tracks
+    now_text = datetime.now(BEIJING_TZ).strftime("%Y-%m-%d %H:%M")
+    for tr in table.find_all("tr"):
+        inp = tr.find("input", class_="sortid")
+        if inp is None:
+            continue
+        try:
+            track_id = int(inp.get("value"))
+        except (ValueError, TypeError):
+            continue
+        a_tag = tr.find("a", href=re.compile(r"/play/\d+\.html"))
+        filename = ""
+        if a_tag is not None:
+            filename = (a_tag.get("title") or a_tag.get_text(strip=True) or "").strip()
+        size_mib = None
+        for span in tr.find_all("span"):
+            m = re.search(r"SIZE\s*([\d.]+)\s*MB", span.get_text(" ", strip=True), re.I)
+            if m:
+                size_mib = float(m.group(1))
+                break
+        tracks.append({
+            "id": track_id,
+            "source_url": f"{BASE_URL}/play/{track_id}.html",
+            "filename": filename,
+            "size_mib": size_mib,
+            "time": now_text,
+        })
+    return tracks
+
+
+def fetch_category_page(session, cid, page_num):
+    """抓取某分类某页，带重试。"""
+    url = category_url(cid, page_num)
+    last_exc = None
+    for attempt in range(1, MAX_RETRIES + 1):
+        try:
+            time.sleep(random.uniform(DELAY_MIN, DELAY_MAX))
+            resp = session.get(url, headers=HEADERS, timeout=TIMEOUT, allow_redirects=False)
+            if resp.status_code in (302, 429) or resp.status_code >= 500:
+                wait = 2 ** attempt + random.uniform(0, 1)
+                print(f"  [cat {cid} p{page_num}] {resp.status_code}, retry {attempt}/{MAX_RETRIES}, wait {wait:.1f}s")
+                time.sleep(wait)
+                continue
+            resp.raise_for_status()
+            return parse_category_page(resp.text)
+        except requests.RequestException as e:
+            last_exc = e
+            time.sleep(2 ** attempt + random.uniform(0, 1))
+    raise RuntimeError(f"category {cid} page {page_num} failed: {last_exc}")
+
+
+def crawl_categories(session, known_ids, full=False, workers=3):
+    """抓全部串烧分类。
+
+    full=False：仅各分类最近 CATEGORY_NEW_PAGES 页（增量，且遇到整页已知即提前停止）；
+    full=True：从第 1 页翻到空页，补齐历史串烧（一次性回填）。
+    """
+    results = []
+    stats = []
+    mode = "全量回填" if full else "增量"
+    print(f"\n开始抓取串烧分类（{len(CATEGORY_IDS)} 个分类，{mode}）...")
+
+    def work(cid):
+        pages = CATEGORY_MAX_PAGES if full else CATEGORY_NEW_PAGES
+        got, seen_pages, known_streak = [], 0, 0
+        for page in range(1, pages + 1):
+            try:
+                tracks = fetch_category_page(session, cid, page)
+            except Exception as e:
+                print(f"  [cat {cid}] p{page} 失败: {e}")
+                break
+            if not tracks:
+                break
+            seen_pages += 1
+            got.extend(tracks)
+            fresh = sum(1 for t in tracks if str(t["id"]) not in known_ids)
+            if not full:
+                if fresh == 0:
+                    known_streak += 1
+                    if known_streak >= 1 and page >= 2:
+                        break
+                else:
+                    known_streak = 0
+            if page % 20 == 0:
+                print(f"  [cat {cid}] 已翻 {page} 页，累计 {len(got)} 条")
+        return cid, got, seen_pages
+
+    cids = list(CATEGORY_IDS)
+    with ThreadPoolExecutor(max_workers=workers) as executor:
+        futures = {executor.submit(work, cid): cid for cid in cids}
+        for fut in as_completed(futures):
+            try:
+                cid, got, pages = fut.result()
+                results.extend(got)
+                stats.append((cid, len(got), pages))
+            except Exception as e:
+                print(f"  分类 {futures[fut]} 整体失败: {e}")
+
+    total = len(results)
+    uniq = len({t["id"] for t in results})
+    print(f"  串烧分类抓取完成: {total} 条（去重 {uniq} 条）")
+    for cid, n, p in sorted(stats):
+        print(f"    分类 {cid}: {n} 条 / {p} 页")
+    return results
+
+
 def detect_total_pages(session):
     """抓第一页，从分页器推断总页数。"""
     print("检测总页数...")
@@ -318,24 +440,40 @@ def rebuild_csv_from_site_json():
 
 
 def check_new(session):
-    """轻量检测：只抓首页，对比站点已有 id，返回新增数量（不写任何文件）。
+    """轻量检测：抓首页 + 各串烧分类首页，对比站点已有 id，返回新增数量（不写任何文件）。
 
-    返回 -1 表示源站请求失败（由调用方决定退出码）。
+    返回 -1 表示首页与分类都请求失败（由调用方决定退出码）。
     """
-    try:
-        tracks, _ = detect_total_pages(session)
-    except Exception as e:
-        print(f"  check-new 抓取失败: {e}")
-        return -1
     existing = set()
     site_json = os.path.join(PROJECT_DIR, "site", "data", "tracks.json")
     if os.path.exists(site_json):
         with open(site_json, "r", encoding="utf-8") as f:
             for t in json.load(f):
                 existing.add(str(t.get("i")))
-    new_ids = [t["id"] for t in tracks if str(t["id"]) not in existing]
-    print(f"  首页 {len(tracks)} 条，已有 {len(existing)} 条，新增 {len(new_ids)} 条")
-    return len(new_ids)
+
+    new_ids = []
+    home_ok = False
+    try:
+        tracks, _ = detect_total_pages(session)
+        home_ok = True
+        new_ids += [t["id"] for t in tracks if str(t["id"]) not in existing]
+    except Exception as e:
+        print(f"  check-new 首页抓取失败: {e}")
+
+    cat_ok = 0
+    for cid in CATEGORY_IDS:
+        try:
+            tracks = fetch_category_page(session, cid, 1)
+            cat_ok += 1
+            new_ids += [t["id"] for t in tracks if str(t["id"]) not in existing]
+        except Exception as e:
+            print(f"  check-new 分类 {cid} 失败: {e}")
+
+    if not home_ok and cat_ok == 0:
+        return -1
+    uniq = len(set(new_ids))
+    print(f"  首页{'正常' if home_ok else '失败'}，分类成功 {cat_ok}/{len(CATEGORY_IDS)}，新增 {uniq} 条")
+    return uniq
 
 
 def main():
@@ -346,7 +484,9 @@ def main():
     parser.add_argument("--reset", action="store_true",
                         help="清空已有数据和状态，重新开始")
     parser.add_argument("--check-new", action="store_true",
-                        help="轻量检测模式：只抓首页对比已有 id，打印新增数量（不写文件）")
+                        help="轻量检测模式：抓首页与各串烧分类首页对比已有 id，打印新增数量（不写文件）")
+    parser.add_argument("--categories", choices=["new", "full", "none"], default="new",
+                        help="串烧分类抓取模式：new=各分类最近 2 页（默认）；full=全量回填；none=不抓")
     args = parser.parse_args()
 
     ensure_dirs()
@@ -375,7 +515,8 @@ def main():
 
     state = load_state()
 
-    # 确定要抓的页码
+    # 确定要抓的页码（首页列表可能整体不可用，此时仍继续抓串烧分类）
+    home_ok = True
     if args.pages:
         if "-" in args.pages:
             lo, hi = map(int, args.pages.split("-"))
@@ -384,7 +525,12 @@ def main():
             pages_to_fetch = [int(args.pages)]
         total_pages = max(pages_to_fetch)
     else:
-        total_pages, first_page_tracks = detect_total_pages(session)
+        try:
+            total_pages, first_page_tracks = detect_total_pages(session)
+        except Exception as e:
+            print(f"[warn] 首页列表不可用，跳过首页分页：{e}")
+            home_ok = False
+            total_pages, first_page_tracks = 0, []
         state["total_pages"] = total_pages
         save_state(state)
         # 第一页已经抓了，直接写入
@@ -450,6 +596,27 @@ def main():
         state["failed_pages"] = still_failed
         save_state(state)
 
+    # 串烧分类：首页列表几乎不含串烧，必须单独抓
+    if args.categories != "none":
+        known = set()
+        site_json = os.path.join(PROJECT_DIR, "site", "data", "tracks.json")
+        if os.path.exists(site_json):
+            try:
+                with open(site_json, "r", encoding="utf-8") as f:
+                    for t in json.load(f):
+                        known.add(str(t.get("i")))
+            except Exception as e:
+                print(f"[warn] 读取站点已有 id 失败: {e}")
+        if os.path.exists(CSV_PATH) and os.path.getsize(CSV_PATH) > 0:
+            with open(CSV_PATH, "r", encoding="utf-8-sig", newline="") as f:
+                for row in csv.DictReader(f):
+                    if row.get("id"):
+                        known.add(str(row["id"]))
+        cat_tracks = crawl_categories(session, known, full=(args.categories == "full"))
+        if cat_tracks:
+            append_csv(cat_tracks)
+            print(f"  串烧分类已写入 CSV: {len(cat_tracks)} 条")
+
     # 去重 & 转 JSON
     print("\n去重并生成 JSON...")
     unique_count = deduplicate_csv()
@@ -459,10 +626,11 @@ def main():
 
     # 覆盖率报告
     completed = len(set(state["completed_pages"]))
-    total = state.get("total_pages") or total_pages
+    total = state.get("total_pages") or total_pages or 0
+    pct = (completed / total * 100) if total else 0
     print(f"\n=== 抓取报告 ===")
-    print(f"  总页数: {total}")
-    print(f"  已完成页: {completed} ({completed/total*100:.1f}%)")
+    print(f"  首页总数: {total}{'' if home_ok else '（本轮首页不可用）'}")
+    print(f"  已完成页: {completed} ({pct:.1f}%)")
     print(f"  失败页: {state['failed_pages']}")
     print(f"  去重后曲目数: {unique_count}")
     print(f"  CSV: {CSV_PATH}")
