@@ -20,15 +20,22 @@ jobs:
       - name: Probe health
         id: probe
         run: |
-          set -o pipefail
+          set +e
           BODY=$(curl -sS --max-time 20 "https://api.9gdj.com/api/health?refresh=1")
+          code=$?
+          if [ $code -ne 0 ] || [ -z "$BODY" ]; then
+            echo "::notice::健康检查请求失败（curl exit=$code），按不可用处理"
+            BODY='{"ok":false,"mode":"unknown","primary":false,"signup":false,"download":false}'
+          fi
           echo "$BODY" > health.json
-          MODE=$(python -c "import json;d=json.load(open('health.json'));print(d.get('mode'));print(d.get('signup'));print(d.get('download'))" | tr '\n' ' ')
-          echo "health: $MODE"
           echo "$BODY"
-          echo "primary=$(python -c "import json;print(str(json.load(open('health.json')).get('primary')).lower())")" >> "$GITHUB_OUTPUT"
-          echo "signup=$(python -c "import json;print(str(json.load(open('health.json')).get('signup')).lower())")" >> "$GITHUB_OUTPUT"
-          echo "download=$(python -c "import json;print(str(json.load(open('health.json')).get('download')).lower())")" >> "$GITHUB_OUTPUT"
+          for k in primary signup download; do
+            v=$(python -c "import json,sys;d=json.load(open('health.json'));print(str(d.get('$k')).lower())" 2>/dev/null)
+            case "$v" in true|false) : ;; *) v=false ;; esac
+            echo "$k=$v" >> "$GITHUB_OUTPUT"
+          done
+          MODE=$(python -c "import json;d=json.load(open('health.json'));print(d.get('mode'))" 2>/dev/null)
+          echo "health: mode=$MODE"
 
       - name: Verify gates on recovery
         if: steps.probe.outputs.primary == 'true'
