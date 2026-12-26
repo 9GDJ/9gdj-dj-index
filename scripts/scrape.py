@@ -530,10 +530,9 @@ def main():
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             n = check_new(session)
-        if n < 0:
-            print("check-new: 源站不可用")
-            sys.exit(1)
-        print(n)
+        # 只输出一个合法整数：-1 = 源站不可达；失败也以 0 退出，避免调用方
+        # 拿到多行/非数字输出把它写进 GITHUB_OUTPUT 导致 "Invalid format"
+        print(n if n >= 0 else -1)
         return
 
     rebuild_csv_from_site_json()
