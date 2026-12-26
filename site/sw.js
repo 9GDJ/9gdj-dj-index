@@ -1,6 +1,6 @@
 // 9GDJ DJ 索引 — Service Worker
 // 策略：HTML/导航「网络优先，3 秒回退缓存」；带版本号的静态资源「缓存优先」；不拦截 /api/ 代理
-const CACHE = '9gdj-v20261226150548';
+const CACHE = '9gdj-v20261226154447';
 const STATIC = [
   './',
   './index.html',
