@@ -20,7 +20,7 @@
     <link rel="preconnect" href="https://9gdj.com" crossorigin>
     <link rel="manifest" href="./manifest.webmanifest">
     <link rel="apple-touch-icon" href="./assets/icon-192.png">
-    <link rel="stylesheet" href="assets/style.css?v=20261052">
+    <link rel="stylesheet" href="assets/style.css?v=20261053">
 </head>
 <body>
     <script>
@@ -114,9 +114,12 @@
     <script>
         // PWA：仅 https 或 localhost 注册 Service Worker
         if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-            navigator.serviceWorker.register('./sw.js').catch(function () {});
+            navigator.serviceWorker.register('./sw.js', { updateViaCache: 'none' }).then(function (reg) {
+                reg.update().catch(function () {});
+                setInterval(function () { reg.update().catch(function () {}); }, 30 * 60 * 1000);
+            }).catch(function () {});
         }
     </script>
-    <script src="assets/app.js?v=20261052"></script>
+    <script src="assets/app.js?v=20261053"></script>
 </body>
 </html>
