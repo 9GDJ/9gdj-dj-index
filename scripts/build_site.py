@@ -21,7 +21,7 @@ from datetime import datetime, timezone, timedelta
 
 # 北京时间（站点统计/30 天窗口/缓存版本均按 UTC+8 对齐；Actions runner 默认 UTC，须显式转换）
 BEIJING_TZ = timezone(timedelta(hours=8))
-BUILD_VER = "20261052"
+BUILD_VER = "20261053"
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_DIR = os.path.dirname(SCRIPT_DIR)
@@ -2635,7 +2635,10 @@ def generate_html(stats, latest_tracks):
     <script>
         // PWA：仅 https 或 localhost 注册 Service Worker
         if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {{
-            navigator.serviceWorker.register('./sw.js').catch(function () {{}});
+            navigator.serviceWorker.register('./sw.js', {{ updateViaCache: 'none' }}).then(function (reg) {{
+                reg.update().catch(function () {{}});
+                setInterval(function () {{ reg.update().catch(function () {{}}); }}, 30 * 60 * 1000);
+            }}).catch(function () {{}});
         }}
     </script>
     <script src="assets/app.js"></script>
