@@ -43,9 +43,15 @@ jobs:
         # push 只做部署，不抓取（前端提交不需要跑抓取，避免抢占/打断定时数据任务）
         if: github.event_name != 'push'
         run: |
-          n=$(python scripts/scrape.py --check-new 2>/dev/null || echo -1)
-          if [ "$n" -lt 0 ] 2>/dev/null; then
-            echo "::warning::源站当前不可达（海外 runner 访问被拒），本轮跳过抓取，仅部署已有数据"
+          # 只取最后一行，且必须是纯数字或 -1，否则一律视为「源站不可达」
+          # 目的：任何日志/异常输出都不会被写进 GITHUB_OUTPUT（否则报 Invalid format 让整轮失败）
+          n=$(python scripts/scrape.py --check-new 2>/dev/null | tail -n 1)
+          case "$n" in
+            -1) : ;;
+            ''|*[!0-9]*) n=-1 ;;
+          esac
+          if [ "$n" -lt 0 ]; then
+            echo "::notice::源站当前不可达（海外 runner 访问被拒），本轮跳过抓取，站点继续用已有数据"
             echo "new_count=0" >> "$GITHUB_OUTPUT"
           else
             echo "new_count=$n" >> "$GITHUB_OUTPUT"
