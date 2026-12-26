@@ -598,7 +598,12 @@
     const meta = el('div', {class: 'detail-meta'});
     const fmtName = FORMAT_NAMES[t.f === 1 ? 1 : 0];
     const langName = LANG_NAMES[t.l === 0 ? 0 : 1];
-    [['编号', String(t.i)], ['大小', t.s != null ? t.s + ' MiB' : '-'], ['时间', t.t || '-'], ['格式', fmtName], ['语言', langName]].forEach(([k, v]) => {
+    // 编号：优先显示来源页真实编号（与试听实际请求的编号一致），站内编号仅在两者不同时补一行对照
+    const realId = pidOf(t);
+    const metaRows = [['编号', realId ? String(realId) : String(t.i)]];
+    if (realId && String(realId) !== String(t.i)) metaRows.push(['站内编号', String(t.i)]);
+    metaRows.push(['大小', t.s != null ? t.s + ' MiB' : '-'], ['时间', t.t || '-'], ['格式', fmtName], ['语言', langName]);
+    metaRows.forEach(([k, v]) => {
       const cell = el('div', {class: 'm'});
       cell.appendChild(el('div', {class: 'k', text: k}));
       cell.appendChild(el('div', {class: 'v', text: v}));
@@ -612,6 +617,8 @@
 
     // 来源站链接（meta 下方，居中）
     if (t.u) wrap.appendChild(el('a', {href: t.u, target: '_blank', rel: 'noopener', class: 'src-link', text: '来源站页面 ↗'}));
+    // 非播放页来源（无 /play/<built-in function id>.html）：站内没有可用的试听地址，明确提示而不是让它静默失败
+    if (!realId) wrap.appendChild(el('p', {class: 'src-link', text: '该来源暂无站内试听地址，试听可能不可用'}));
     m.appendChild(wrap);
     updateNav('home');
   }
